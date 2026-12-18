@@ -32,7 +32,11 @@ input[type=color]{width:44px;height:36px;border:0;padding:0;background:none;vert
 .sq.sel{outline:4px solid var(--acc);outline-offset:-4px}
 .sq.hint::after{content:"";width:28%;height:28%;border-radius:50%;background:rgba(0,0,0,.3);position:absolute}
 .w{color:#fff;-webkit-text-stroke:1.2px #1b1f27}.b{color:#15181f;-webkit-text-stroke:1px #e3e8ee}
-.sq span{position:relative}
+.sq span{position:relative;display:flex;width:100%;height:100%;align-items:center;justify-content:center}
+.pc{width:90%;height:90%;pointer-events:none}
+.fl{position:fixed;bottom:25%;font-size:42px;pointer-events:none;animation:up 1.6s ease-out forwards}
+@keyframes up{to{transform:translateY(-240px);opacity:0}}
+@media(prefers-reduced-motion:reduce){.fl{animation-duration:.01s}}
 #msg{text-align:center;min-height:24px;font-size:18px}
 </style>
 </head>
@@ -58,6 +62,11 @@ input[type=color]{width:44px;height:36px;border:0;padding:0;background:none;vert
       <option value="night">Ночь</option><option value="wood">Дерево</option>
       <option value="ice">Лёд</option><option value="custom">Своя</option>
     </select>
+    <select id="pset" aria-label="Набор фигур">
+      <option value="cburnett">Фигуры: классика</option><option value="merida">Фигуры: Мерида</option>
+      <option value="alpha">Фигуры: Альфа</option><option value="cardinal">Фигуры: Кардинал</option>
+      <option value="fantasy">Фигуры: Фэнтези</option>
+    </select>
     <div class="row"><label>Светлые <input type="color" id="c1"></label><label>Тёмные <input type="color" id="c2"></label></div>
   </div>
 </section>
@@ -67,13 +76,19 @@ input[type=color]{width:44px;height:36px;border:0;padding:0;background:none;vert
   <div id="board" role="grid" aria-label="Шахматная доска"></div>
   <div class="bar" id="meBar"><b id="meN"></b><span class="clock" id="meC"></span></div>
   <div id="msg"></div>
-  <div class="row"><button id="resign">Сдаться</button><button id="back">В меню</button></div>
+  <div class="row" id="reacts"><button>🔥</button><button>😱</button><button>🤡</button><button>👏</button><button>💀</button></div>
+  <div class="row"><button id="draw">Ничья</button><button id="decl" hidden>Отклонить</button><button id="resign">Сдаться</button><button id="back">В меню</button></div>
 </section>
 </main>
 
 <script>
 const tg=window.Telegram&&Telegram.WebApp; if(tg){tg.ready();tg.expand();try{tg.setHeaderColor('#12151c')}catch(e){}}
 const $=id=>document.getElementById(id);
+if(tg&&tg.themeParams&&tg.themeParams.bg_color){const t=tg.themeParams,r=document.documentElement.style;
+  r.setProperty('--bg',t.bg_color);r.setProperty('--card',t.secondary_bg_color||'#1c212c');r.setProperty('--ink',t.text_color||'#e9edf2');
+  r.setProperty('--mute',t.hint_color||'#8793a5');r.setProperty('--acc',t.button_color||'#ffb43b');}
+const PIECES='https://cdn.jsdelivr.net/gh/lichess-org/lila@master/public/piece/';
+let PS=(()=>{try{return localStorage.getItem('ps')||'cburnett'}catch(e){return 'cburnett'}})();
 const G={p:'♟︎',n:'♞︎',b:'♝︎',r:'♜︎',q:'♛︎',k:'♚︎'};
 const THEMES={night:['#dfe6e0','#4f6f7d'],wood:['#ecd9b0','#a9754f'],ice:['#e6eef5','#7e9bb8']};
 const WHY={mate:'мат',timeout:'время вышло',resign:'сдача',draw:'ничья'};
@@ -90,7 +105,9 @@ function render(){
     const r=flip?7-(i>>3):i>>3,f=flip?7-(i&7):i&7,name='abcdefgh'[f]+(8-r),p=game.get(name),el=document.createElement('div');
     el.className='sq '+((r+f)%2?'d':'l')+(sel===name?' sel':'')+(hints.includes(name)?' hint':'')+(last&&(last.from===name||last.to===name)?' last':'');
     el.tabIndex=0;el.setAttribute('role','gridcell');el.setAttribute('aria-label',name+(p?' '+p.color+p.type:''));
-    if(p){const s=document.createElement('span');s.className=p.color;s.textContent=G[p.type];el.appendChild(s);}
+    if(p){const s=document.createElement('span');s.className=p.color;const im=new Image();im.className='pc';im.alt=G[p.type];
+      im.src=PIECES+PS+'/'+p.color+p.type.toUpperCase()+'.svg';im.onerror=()=>{im.remove();s.textContent=G[p.type];};
+      s.appendChild(im);el.appendChild(s);}
     el.onclick=()=>tap(name);el.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')tap(name)};
     b.appendChild(el);
   }
@@ -104,9 +121,13 @@ function render(){
     else if(S.result){
       const win=(S.result==='1-0'&&me==='w')||(S.result==='0-1'&&me==='b');
       m=S.result==='1/2-1/2'?'Ничья':(!S.you?'Партия окончена':(win?'Ты победил':'Ты проиграл'))+' · '+WHY[S.why];
-    }else m=!S.you?'Ты наблюдаешь':(t===me?'Твой ход':'Ход соперника');
+    }else m=!S.you?'Ты наблюдаешь':S.draw&&S.draw!==me?'Соперник предлагает ничью':S.draw?'Ты предложил ничью':(t===me?'Твой ход':'Ход соперника');
   }else m=game.in_checkmate()?(t==='w'?'Мат. Бот победил':'Мат. Ты победил'):game.in_draw()?'Ничья':busy?'Бот думает…':(t==='w'?'Твой ход':'Ход бота');
-  $('msg').textContent=m+(game.in_check()&&!game.game_over()?' · шах':'');
+  $('msg').textContent=m+(game.in_check()&&!game.game_over()?' · шах':'')+(S&&S.watchers?' · смотрят: '+S.watchers:'');
+  const on=mode==='online'&&S&&S.you&&!S.result&&S.names.w&&S.names.b;
+  $('draw').hidden=!on;$('reacts').hidden=mode!=='online';
+  const offered=on&&S.draw&&S.draw!==me;
+  $('draw').textContent=offered?'Принять ничью':'Ничья';$('decl').hidden=!offered;
   if(mode==='online')clocks();
 }
 function clocks(){
@@ -134,7 +155,8 @@ function connect(param){
   $('resign').textContent='Сдаться';$('meN').textContent='Ты';$('opN').textContent='Соперник';
   ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/'+param+'?init='+encodeURIComponent(tg?tg.initData:''));
   ws.onmessage=e=>{
-    S=JSON.parse(e.data);S.at=Date.now();game.load(S.fen);me=S.you||'w';
+    const d=JSON.parse(e.data);if(d.react)return fly(d.react);
+    S=d;S.at=Date.now();game.load(S.fen);me=S.you||'w';
     last=S.last?{from:S.last[0],to:S.last[1]}:null;
     const o=me==='w'?'b':'w';
     $('meN').textContent=S.names[me]||'Ты';$('opN').textContent=S.names[o]||'Ждём соперника…';
@@ -182,6 +204,12 @@ $('resign').onclick=()=>{
   else if(mode==='bot'){game.reset();sel=last=null;busy=false;render();}
 };
 $('back').onclick=()=>{if(ws){ws.close();ws=null;}mode='lobby';show('lobby');};
+$('draw').onclick=()=>ws&&ws.send(JSON.stringify({draw:1}));
+$('decl').onclick=()=>ws&&ws.send(JSON.stringify({draw:0}));
+document.querySelectorAll('#reacts button').forEach(b=>b.onclick=()=>ws&&ws.send(JSON.stringify({react:b.textContent})));
+function fly(e){const x=document.createElement('div');x.className='fl';x.textContent=e;x.style.left=(8+Math.random()*80)+'%';document.body.appendChild(x);setTimeout(()=>x.remove(),1700);}
+$('pset').value=PS;
+$('pset').onchange=e=>{PS=e.target.value;try{localStorage.setItem('ps',PS)}catch(x){}render();};
 function setColors(l,d){const s=document.documentElement.style;s.setProperty('--l',l);s.setProperty('--d',d);$('c1').value=l;$('c2').value=d;}
 $('theme').onchange=e=>{const t=THEMES[e.target.value];if(t)setColors(...t);};
 ['c1','c2'].forEach(id=>$(id).oninput=()=>{$('theme').value='custom';setColors($('c1').value,$('c2').value);});

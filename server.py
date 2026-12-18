@@ -19,6 +19,8 @@ MODES = [("Блиц 3 мин", "3-0"), ("Блиц 5 мин", "5-0"), ("Рапи�
          ("Рапид 15 мин + 10 сек", "15-10"), ("Без времени", "0-0")]
 
 bot, dp = Bot(TOKEN), Dispatcher()
+INLINE: dict[str, str] = {}      # id игры -> id сообщения в чате (чтобы обновлять карточку)
+TITLES = {m: t for t, m in MODES}
 
 
 # ---------- бот ----------
@@ -40,6 +42,12 @@ async def inline(q):
     await q.answer(out, cache_time=0, is_personal=True)
 
 
+@dp.chosen_inline_result()
+async def chosen(r):
+    if r.inline_message_id:
+        INLINE[r.result_id] = r.inline_message_id
+
+
 # ---------- проверка, что запрос идёт из Telegram ----------
 def check(init: str):
     d = dict(parse_qsl(init))
@@ -57,7 +65,8 @@ def nm(u):
 
 # ---------- партия ----------
 class Game:
-    def __init__(s, mode):
+    def __init__(s, mode, gid):
+        s.mode, s.gid, s.offer, s.edited = mode, gid, None, 0
         try:
             m, i = (min(max(int(x), 0), 180) for x in mode.split("-"))
         except ValueError:
@@ -73,9 +82,14 @@ class Game:
     def join(s, u):
         if s.color_of(u["id"]) is None and len(s.players) < 2:
             s.players[random.choice([c for c in (True, False) if c not in s.players])] = u
+            if len(s.players) == 2:
+                s.ts = time.time() * 1000      # часы стартуют, когда сел второй игрок
+                s.arm()
+                return True
+        return False
 
     def tick(s):
-        if s.base and s.moves and not s.result and len(s.players) == 2:
+        if s.base and not s.result and len(s.players) == 2:
             return "w" if s.board.turn else "b"
 
     def rem(s, c):
@@ -89,7 +103,9 @@ class Game:
         return dict(fen=s.board.fen(), moves=s.moves, last=s.last, wt=s.rem(True), bt=s.rem(False),
                     tick=s.tick(), timed=bool(s.base), result=s.result, why=s.why,
                     names={"w": nm(s.players.get(True)), "b": nm(s.players.get(False))},
-                    you=None if c is None else ("w" if c else "b"))
+                    you=None if c is None else ("w" if c else "b"),
+                    draw=None if s.offer is None else ("w" if s.offer else "b"),
+                    watchers=sum(1 for u in s.socks.values() if s.color_of(u) is None))
 
     async def push(s):
         for w, uid in list(s.socks.items()):
@@ -98,6 +114,38 @@ class Game:
             except Exception:
                 s.socks.pop(w, None)
 
+    async def broadcast(s, data):
+        for w in list(s.socks):
+            try:
+                await w.send_json(data)
+            except Exception:
+                s.socks.pop(w, None)
+
+    def lost(s, c):
+        return "".join(chess.Piece(pt, c).unicode_symbol() * (n - len(s.board.pieces(pt, c)))
+                       for pt, n in ((5, 1), (4, 2), (3, 2), (2, 2), (1, 8)))
+
+    async def announce(s, force=False):
+        """Обновляет карточку вызова в чате: игра идёт / итог / потери."""
+        mid = INLINE.get(s.gid)
+        if not mid or len(s.players) < 2 or (not force and time.time() - s.edited < 4):
+            return
+        s.edited = time.time()
+        w, b = nm(s.players[True]), nm(s.players[False])
+        if s.result:
+            head = {"1-0": f"🏆 {w} победил", "0-1": f"🏆 {b} победил"}.get(s.result, "🤝 Ничья")
+            btn = Btn(text="Сыграть ещё",
+                      url=f"https://t.me/{BOT_USER}/{APP}?startapp={uuid.uuid4().hex[:8]}_{s.mode}")
+        else:
+            head = "♟ Партия идёт"
+            btn = Btn(text="Смотреть", url=f"https://t.me/{BOT_USER}/{APP}?startapp={s.gid}_{s.mode}")
+        text = (f"{head}\n⚪ {w} — ⚫ {b}\n{TITLES.get(s.mode, 'Партия')} · ходов: {len(s.moves)}\n"
+                f"Потери: ⚪ {s.lost(True) or '—'}   ⚫ {s.lost(False) or '—'}")
+        try:
+            await bot.edit_message_text(text, inline_message_id=mid, reply_markup=Kb(inline_keyboard=[[btn]]))
+        except Exception:
+            pass
+
     async def end(s, res, why):
         if s.result:
             return
@@ -105,6 +153,7 @@ class Game:
         if s.timer:
             s.timer.cancel()
         await s.push()
+        asyncio.create_task(s.announce(True))
 
     def arm(s):
         if s.timer:
@@ -130,12 +179,13 @@ class Game:
         except ValueError:
             return
         now = time.time() * 1000
-        if s.base and s.moves:
+        if s.base:
             s.clock[c] -= now - s.ts
             if s.clock[c] <= 0:
                 return await s.end("0-1" if c else "1-0", "timeout")
             s.clock[c] += s.inc
         s.ts = now
+        s.offer = None
         s.moves.append(s.board.san(mv))
         s.board.push(mv)
         s.last = [chess.square_name(mv.from_square), chess.square_name(mv.to_square)]
@@ -145,6 +195,7 @@ class Game:
         else:
             s.arm()
             await s.push()
+            asyncio.create_task(s.announce())
 
 
 GAMES: dict[str, Game] = {}
@@ -178,10 +229,12 @@ async def ws(w: WebSocket, param: str, init: str = ""):
     if not user:
         return await w.close()
     gid, _, mode = param.partition("_")
-    g = GAMES.setdefault(gid, Game(mode))
-    g.join(user)
+    g = GAMES.setdefault(gid, Game(mode, gid))
+    started = g.join(user)
     g.socks[w] = user["id"]
     await g.push()
+    if started:
+        asyncio.create_task(g.announce(True))
     try:
         while True:
             d = await w.receive_json()
@@ -190,5 +243,16 @@ async def ws(w: WebSocket, param: str, init: str = ""):
                 await g.move(c, str(d["move"])[:5])
             elif d.get("resign") and c is not None:
                 await g.end("0-1" if c else "1-0", "resign")
+            elif "draw" in d and c is not None and not g.result and len(g.players) == 2:
+                if d["draw"] and g.offer is not None and g.offer != c:
+                    await g.end("1/2-1/2", "draw")
+                elif d["draw"]:
+                    g.offer = c
+                    await g.push()
+                else:
+                    g.offer = None
+                    await g.push()
+            elif d.get("react") in ("🔥", "😱", "🤡", "👏", "💀"):
+                await g.broadcast({"react": d["react"]})
     except WebSocketDisconnect:
         g.socks.pop(w, None)
