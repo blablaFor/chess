@@ -17,7 +17,7 @@ APP = os.environ.get("APP_NAME", "chess")      # короткое имя Mini Ap
 APP_URL = os.environ.get("APP_URL", "")        # https://твой-сервис.onrender.com/
 MODES = [("Блиц 3 мин", "3-0"), ("Блиц 5 мин", "5-0"), ("Рапид 10 мин", "10-0"),
          ("Рапид 15 мин + 10 сек", "15-10"), ("Без времени", "0-0")]
-GIFT_URL = "https://blablafor.github.io/chess/gift.html"
+GIFT_URL = "https://chess-bot-xorb.onrender.com/gift"
 
 bot, dp = Bot(TOKEN), Dispatcher()
 INLINE: dict[str, str] = {}      # id игры -> id сообщения в чате (чтобы обновлять карточку)
@@ -224,6 +224,11 @@ app = FastAPI(lifespan=life)
 @app.get("/")
 async def index():
     return FileResponse("index.html")
+
+
+@app.get("/gift")
+async def gift_page():
+    return FileResponse("gift.html")
 
 
 @app.get("/health")
