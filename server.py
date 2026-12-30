@@ -5,7 +5,7 @@ from urllib.parse import parse_qsl
 
 import chess
 from aiogram import Bot, Dispatcher
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import (InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb,
                            InlineQueryResultArticle as Art, InputTextMessageContent as Txt, WebAppInfo)
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -17,6 +17,7 @@ APP = os.environ.get("APP_NAME", "chess")      # короткое имя Mini Ap
 APP_URL = os.environ.get("APP_URL", "")        # https://твой-сервис.onrender.com/
 MODES = [("Блиц 3 мин", "3-0"), ("Блиц 5 мин", "5-0"), ("Рапид 10 мин", "10-0"),
          ("Рапид 15 мин + 10 сек", "15-10"), ("Без времени", "0-0")]
+GIFT_URL = "https://blablafor.github.io/chess/gift.html"
 
 bot, dp = Bot(TOKEN), Dispatcher()
 INLINE: dict[str, str] = {}      # id игры -> id сообщения в чате (чтобы обновлять карточку)
@@ -30,9 +31,17 @@ async def start(m):
     await m.answer("Шахматы с друзьями. Чтобы позвать друга, напиши мой @ник в любом чате.", reply_markup=kb)
 
 
+@dp.message(Command("gift"))
+async def gift(m):
+    kb = Kb(inline_keyboard=[[Btn(text="Открыть подарок", web_app=WebAppInfo(url=GIFT_URL))]])
+    await m.answer("🌷 У меня для тебя кое-что", reply_markup=kb)
+
+
 @dp.inline_query()
 async def inline(q):
-    out = []
+    out = [Art(id="gift", title="🌷 Подарок с цветами", description="Отправить букет в этот чат",
+               input_message_content=Txt(message_text="🌷 У меня для тебя кое-что"),
+               reply_markup=Kb(inline_keyboard=[[Btn(text="Открыть подарок", url=GIFT_URL)]]))]
     for title, mode in MODES:
         gid = uuid.uuid4().hex[:8]
         link = f"https://t.me/{BOT_USER}/{APP}?startapp={gid}_{mode}"
