@@ -31,10 +31,12 @@ async def start(m):
     await m.answer("Шахматы с друзьями. Чтобы позвать друга, напиши мой @ник в любом чате.", reply_markup=kb)
 
 
-FLOWERS = [("lily", "🌸 Лилии"), ("rose", "🌹 Розы"), ("tulip", "🌷 Тюльпаны")]
+FLOWERS = [("lily", "🌸 Лилии"), ("rose", "🌹 Розы"), ("tulip", "🌷 Тюльпаны"), ("ny", "🎄 С Новым годом")]
 
 
 def gift_url(name, flower):
+    if flower == "ny":
+        return f"{GIFT_URL.removesuffix('/gift')}/ny?{urlencode({'n': name})}"
     return f"{GIFT_URL}?{urlencode({'n': name, 'f': flower})}"
 
 
@@ -44,14 +46,14 @@ async def gift(m):
     if not name:
         return await m.answer("Напиши имя после команды, например: /gift Маша")
     kb = Kb(inline_keyboard=[[Btn(text=t, web_app=WebAppInfo(url=gift_url(name, f)))] for f, t in FLOWERS])
-    await m.answer(f"Букет для имени {name}. Выбери цветы:", reply_markup=kb)
+    await m.answer(f"Подарок для имени {name}. Выбери:", reply_markup=kb)
 
 
 @dp.inline_query()
 async def inline(q):
     name = q.query.strip()[:20]
     if name:                                   # после ника написано имя: предлагаем букеты
-        out = [Art(id=f, title=t, description=f"Букет для имени {name}",
+        out = [Art(id=f, title=t, description=f"Подарок для имени {name}",
                    input_message_content=Txt(message_text="🌷 У меня для тебя кое-что"),
                    reply_markup=Kb(inline_keyboard=[[Btn(text="Открыть подарок", url=gift_url(name, f))]]))
                for f, t in FLOWERS]
@@ -245,6 +247,11 @@ async def index():
 @app.get("/gift")
 async def gift_page():
     return FileResponse("gift.html")
+
+
+@app.get("/ny")
+async def ny_page():
+    return FileResponse("ny.html")
 
 
 @app.get("/health")

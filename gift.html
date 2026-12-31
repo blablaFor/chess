@@ -35,7 +35,7 @@ const smooth=(a,b,t)=>{t=Math.max(0,Math.min(1,(t-a)/(b-a)));return t*t*(3-2*t)}
 const pts=[];
 function add(p,from,rgb,at,light=1){
   rgb=rgb.map(v=>Math.min(255,v*light));
-  pts.push({p,from,color:`rgb(${rgb.map(v=>v|0)})`,at,v:[R(-2,2),R(-1,3),R(-2,2)],d:R(0,1.5)});
+  pts.push({p,from,color:`rgb(${rgb.map(v=>Math.min(255,Math.round(v/48)*48))})`,at,v:[R(-2,2),R(-1,3),R(-2,2)],d:R(0,1.5)});
 }
 const mix=(a,b,k)=>a.map((v,i)=>v+(b[i]-v)*k);
 const base=[0,-4.2,0],white=[255,255,255];
@@ -103,6 +103,20 @@ for(let i=0;i<110;i++){
   add([Math.cos(a)*r,R(-3.5,4),Math.sin(a)*r],base,[255,215,230],R(2,6));
 }
 
+// каждую букву нужного цвета рисуем один раз, потом просто копируем
+const cache=new Map();
+function sprite(ch,color){
+  let s=cache.get(ch+color);
+  if(!s){
+    s=document.createElement('canvas');s.width=s.height=32;
+    const g=s.getContext('2d');
+    g.font='bold 22px monospace';g.textAlign='center';g.textBaseline='middle';
+    g.fillStyle=color;g.fillText(ch,16,16);
+    cache.set(ch+color,s);
+  }
+  return s;
+}
+
 function frame(now){
   const t=(now-start)/1000,burst=17;
   const cos=Math.cos(t*.45),sin=Math.sin(t*.45);
@@ -123,12 +137,10 @@ function frame(now){
     if(pz<depth[id]){depth[id]=pz;cell[id]={color:q.color,al:1-f,col,row,k}}
   }
   x.clearRect(0,0,W,H);
-  x.textAlign='center';x.textBaseline='middle';
   cell.forEach((o,id)=>{
     x.globalAlpha=o.al*Math.max(.18,Math.min(1,.62-depth[id]*.22));
-    x.font=`bold ${ch*Math.min(1.5,Math.max(.7,o.k*o.k))}px monospace`;
-    x.fillStyle=o.color;
-    x.fillText(TEXT[(o.col+o.row*7)%TEXT.length],o.col*cw,o.row*ch);
+    const z=ch*Math.min(1.5,Math.max(.7,o.k*o.k))*32/22;
+        x.drawImage(sprite(TEXT[(o.col+o.row*7)%TEXT.length],o.color),o.col*cw-z/2,o.row*ch-z/2,z,z);
   });
   if(t>9)note.style.opacity=1;
   if(t<burst+4)requestAnimationFrame(frame);
