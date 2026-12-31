@@ -1,7 +1,7 @@
 """Один процесс: Telegram-бот + сервер онлайн-партий (WebSocket) + раздача index.html."""
 import asyncio, hashlib, hmac, json, os, random, time, uuid
 from contextlib import asynccontextmanager
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 
 import chess
 from aiogram import Bot, Dispatcher
@@ -31,17 +31,33 @@ async def start(m):
     await m.answer("Шахматы с друзьями. Чтобы позвать друга, напиши мой @ник в любом чате.", reply_markup=kb)
 
 
+FLOWERS = [("lily", "🌸 Лилии"), ("rose", "🌹 Розы"), ("tulip", "🌷 Тюльпаны")]
+
+
+def gift_url(name, flower):
+    return f"{GIFT_URL}?{urlencode({'n': name, 'f': flower})}"
+
+
 @dp.message(Command("gift"))
 async def gift(m):
-    kb = Kb(inline_keyboard=[[Btn(text="Открыть подарок", web_app=WebAppInfo(url=GIFT_URL))]])
-    await m.answer("🌷 У меня для тебя кое-что", reply_markup=kb)
+    name = m.text.partition(" ")[2].strip()[:20]
+    if not name:
+        return await m.answer("Напиши имя после команды, например: /gift Маша")
+    kb = Kb(inline_keyboard=[[Btn(text=t, web_app=WebAppInfo(url=gift_url(name, f)))] for f, t in FLOWERS])
+    await m.answer(f"Букет для имени {name}. Выбери цветы:", reply_markup=kb)
 
 
 @dp.inline_query()
 async def inline(q):
-    out = [Art(id="gift", title="🌷 Подарок с цветами", description="Отправить букет в этот чат",
-               input_message_content=Txt(message_text="🌷 У меня для тебя кое-что"),
-               reply_markup=Kb(inline_keyboard=[[Btn(text="Открыть подарок", url=GIFT_URL)]]))]
+    name = q.query.strip()[:20]
+    if name:                                   # после ника написано имя: предлагаем букеты
+        out = [Art(id=f, title=t, description=f"Букет для имени {name}",
+                   input_message_content=Txt(message_text="🌷 У меня для тебя кое-что"),
+                   reply_markup=Kb(inline_keyboard=[[Btn(text="Открыть подарок", url=gift_url(name, f))]]))
+               for f, t in FLOWERS]
+        return await q.answer(out, cache_time=0, is_personal=True)
+    out = [Art(id="hint", title="🌷 Подарить цветы", description="Напиши имя после моего @ника",
+               input_message_content=Txt(message_text="Чтобы подарить цветы, напиши @ник бота и имя."))]
     for title, mode in MODES:
         gid = uuid.uuid4().hex[:8]
         link = f"https://t.me/{BOT_USER}/{APP}?startapp={gid}_{mode}"
